@@ -1,0 +1,8 @@
+services:
+  relay:
+    image: ghcr.io/abowloflrf/paseo-relay-go:latest
+    network_mode: host
+    # Defaults to host port 8787. If it is in use, set PASEO_RELAY_PORT=8788
+    # in the .env file next to this file and update the reverse proxy upstream port.
+    command: ["-addr", "127.0.0.1:${PASEO_RELAY_PORT:-8787}"]
+    restart: unless-stopped
