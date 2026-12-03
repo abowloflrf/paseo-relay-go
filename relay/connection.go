@@ -220,6 +220,7 @@ func (r *Relay) serveData(s *socket, serverID, connectionID string) {
 			if err := client.write(messageType, data); err != nil {
 				return fmt.Errorf("%w: %w", errClientWrite, err)
 			}
+			r.stats.forwarded(len(data))
 			return nil
 		})
 	}
@@ -268,6 +269,7 @@ func (r *Relay) forwardToServer(p *pair, f frame) error {
 		if err := s.write(f.messageType, f.data); err != nil {
 			return fmt.Errorf("%w: %w", errServerWrite, err)
 		}
+		r.stats.forwarded(len(f.data))
 		return nil
 	}
 	full := len(p.buffered) >= maxBufferedFrames || p.bufferedBytes+len(f.data) > maxBufferedBytes
@@ -308,6 +310,7 @@ func (r *Relay) drainToServer(p *pair, s *socket) error {
 				r.mu.Unlock()
 				return err
 			}
+			r.stats.forwarded(len(f.data))
 		}
 	}
 }

@@ -1,4 +1,4 @@
-# Paseo relay (Go). Requires Go 1.22 or newer.
+# Paseo relay (Go). Requires Go 1.24 or newer.
 #
 #   make                     build for this machine into bin/paseo-relay
 #   make build-linux-amd64   cross-compile one static binary

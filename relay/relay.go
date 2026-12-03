@@ -108,6 +108,8 @@ type Relay struct {
 	nudgeDelay   time.Duration
 	resetDelay   time.Duration
 	writeTimeout time.Duration
+	// stats is what /metrics reports. Its gauges read the registry below.
+	stats *stats
 
 	// mu guards the session registry: which sessions exist, each session's
 	// control socket, its pairs, and every pair's routing state. Nothing in a
@@ -132,17 +134,20 @@ func New(config Config) *Relay {
 	if config.WriteTimeout <= 0 {
 		config.WriteTimeout = 30 * time.Second
 	}
-	return &Relay{
+	r := &Relay{
 		log:          config.Logger,
 		nudgeDelay:   config.NudgeDelay,
 		resetDelay:   config.ResetDelay,
 		writeTimeout: config.WriteTimeout,
 		sessions:     make(map[string]*session),
 	}
+	// The gauges read r's registry, so they are registered once it exists.
+	r.stats = newStats(r)
+	return r
 }
 
-// Handler returns the HTTP handler of the relay: the /ws upgrade endpoint and
-// a /health check.
+// Handler returns the HTTP handler of the relay: the /ws upgrade endpoint, a
+// /health check and /metrics.
 func (r *Relay) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ws", r.handleWebSocket)
@@ -150,6 +155,7 @@ func (r *Relay) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
 	})
+	mux.HandleFunc("GET /metrics", r.handleMetrics)
 	return mux
 }
 
@@ -160,13 +166,13 @@ func (r *Relay) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 
 	switch {
 	case serverID == "":
-		http.Error(w, "Missing serverId parameter", http.StatusBadRequest)
+		r.reject(w, rejectServerID, "Missing serverId parameter")
 		return
 	case role != roleServer && role != roleClient:
-		http.Error(w, "Missing or invalid role parameter", http.StatusBadRequest)
+		r.reject(w, rejectRole, "Missing or invalid role parameter")
 		return
 	case strings.TrimSpace(query.Get("v")) != protocolVersion:
-		http.Error(w, "Invalid v parameter (expected "+protocolVersion+")", http.StatusBadRequest)
+		r.reject(w, rejectVersion, "Invalid v parameter (expected "+protocolVersion+")")
 		return
 	}
 
@@ -174,6 +180,7 @@ func (r *Relay) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		// Upgrade already answered with an HTTP error.
 		r.log.Debug("relay_upgrade_failed", "err", err)
+		r.stats.rejected[rejectUpgrade].Inc()
 		return
 	}
 	connectionID := strings.TrimSpace(query.Get("connectionId"))
@@ -182,14 +189,23 @@ func (r *Relay) handleWebSocket(w http.ResponseWriter, req *http.Request) {
 	// Each handler serves its connection until the peer disconnects.
 	switch {
 	case role == roleServer && connectionID == "":
+		r.stats.connected(socketControl)
 		r.serveControl(s, serverID)
 	case role == roleServer:
+		r.stats.connected(socketData)
 		r.serveData(s, serverID, connectionID)
 	default:
 		// A connectionId from a client is ignored: the relay owns routing
 		// ids, so one client can never attach to another client's connection.
+		r.stats.connected(socketClient)
 		r.serveClient(s, serverID)
 	}
+}
+
+// reject refuses an upgrade with 400 and counts it under reason.
+func (r *Relay) reject(w http.ResponseWriter, reason int, message string) {
+	r.stats.rejected[reason].Inc()
+	http.Error(w, message, http.StatusBadRequest)
 }
 
 // Close closes every connection so endpoints reconnect to another relay
